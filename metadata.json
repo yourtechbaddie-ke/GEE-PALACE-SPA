@@ -1,0 +1,6 @@
+{
+  "name": "GEE PALACE SPA",
+  "description": "GEE PALACE SPA — Confidence Starts Here. An editorial beauty and boutique spa sanctuary offering bespoke treatments and effortless appointment requests.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
