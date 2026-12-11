@@ -38,15 +38,15 @@ export function BrandLogo({
     <span className={`inline-flex items-center gap-3 max-w-full ${size === 'lg' ? 'flex-wrap' : 'whitespace-nowrap shrink-0'} ${className}`}>
       {BRAND_LOGO_CONFIG.logoImageUrl && !imgError ? (
         <span
-          className={`inline-flex items-center justify-center overflow-hidden border-2 bg-[#e2c6f7] shadow-sm shrink-0 ${
+          className={`inline-flex items-center justify-center overflow-hidden rounded-full border-2 bg-white shadow-sm shrink-0 ${
             isDark ? 'border-[#f5bccb]' : 'border-[#c3abd8]'
-          } ${compact ? 'h-10 w-10 rounded-full' : size === 'lg' ? 'h-14 w-14 rounded-2xl' : 'h-14 w-14 rounded-xl'}`}
+          } ${compact ? 'h-11 w-11' : size === 'lg' ? 'h-16 w-16' : 'h-14 w-14'}`}
         >
           <img
             src={BRAND_LOGO_CONFIG.logoImageUrl}
             alt={BRAND_LOGO_CONFIG.alt}
             onError={() => setImgError(true)}
-            className="w-full h-full object-cover scale-110"
+            className="w-full h-full object-contain p-0.5"
           />
         </span>
       ) : (

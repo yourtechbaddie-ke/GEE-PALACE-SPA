@@ -85,7 +85,7 @@ const UPLOADED_FLOWERS: FlowerInstanceSpec[] = [
   },
   {
     id: 3,
-    flowerKey: 'crimsonRoseDew',
+    flowerKey: 'crimsonHibiscusBloom',
     left: '26%',
     size: 56,
     durationSec: 46,
@@ -99,7 +99,7 @@ const UPLOADED_FLOWERS: FlowerInstanceSpec[] = [
   },
   {
     id: 4,
-    flowerKey: 'midnightMagentaRose',
+    flowerKey: 'crimsonHibiscusTall',
     left: '38%',
     size: 58,
     durationSec: 44,
@@ -141,7 +141,7 @@ const UPLOADED_FLOWERS: FlowerInstanceSpec[] = [
   },
   {
     id: 7,
-    flowerKey: 'crimsonRoseDew',
+    flowerKey: 'crimsonHibiscusBloom',
     left: '74%',
     size: 54,
     durationSec: 43,
@@ -155,7 +155,7 @@ const UPLOADED_FLOWERS: FlowerInstanceSpec[] = [
   },
   {
     id: 8,
-    flowerKey: 'midnightMagentaRose',
+    flowerKey: 'crimsonHibiscusTall',
     left: '84%',
     size: 60,
     durationSec: 45,
@@ -211,7 +211,7 @@ const UPLOADED_FLOWERS: FlowerInstanceSpec[] = [
   },
   {
     id: 12,
-    flowerKey: 'crimsonRoseDew',
+    flowerKey: 'crimsonHibiscusBloom',
     left: '56%',
     size: 54,
     durationSec: 44,
@@ -225,7 +225,7 @@ const UPLOADED_FLOWERS: FlowerInstanceSpec[] = [
   },
   {
     id: 13,
-    flowerKey: 'midnightMagentaRose',
+    flowerKey: 'crimsonHibiscusTall',
     left: '70%',
     size: 58,
     durationSec: 46,

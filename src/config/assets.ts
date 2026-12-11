@@ -29,7 +29,7 @@ export interface VideoAsset {
 
 export const BRAND_LOGO_CONFIG = {
   isTemporaryMonogram: false,
-  logoImageUrl: '/assets/aistudio/Gee_Palace_logo_ac24a2bc.jpeg',
+  logoImageUrl: '/assets/aistudio/4fbc814b-ad60-4ea2-84de-c9905b1d2e8b_92ffdf5a.png',
   alt: 'GEE PALACE SPA official brand logo',
 };
 
@@ -964,9 +964,9 @@ export const LAYOUT_STICKER_ASSETS = {
 
 export const FALLING_FLOWER_ASSETS = {
   blushHibiscusDew: '/assets/cutouts/flower_hibiscus.png',
-  crimsonRoseDew: '/assets/cutouts/flower_rose_red.png',
+  crimsonHibiscusBloom: '/assets/cutouts/flower_hibiscus_crimson_1.png',
   translucentPinkBlossom: '/assets/cutouts/flower_blossom.png',
-  midnightMagentaRose: '/assets/cutouts/flower_rose_magenta.png',
+  crimsonHibiscusTall: '/assets/cutouts/flower_hibiscus_crimson_2.png',
 } as const;
 
 export const GALLERY_ITEMS: MediaAsset[] = [
