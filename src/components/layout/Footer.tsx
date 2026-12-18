@@ -62,6 +62,11 @@ export function Footer() {
                   Contact
                 </Link>
               </li>
+              <li>
+                <Link to="/#faq" className="hover:text-[#f5bccb] transition-colors">
+                  FAQs
+                </Link>
+              </li>
             </ul>
           </div>
 

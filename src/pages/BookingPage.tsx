@@ -5,6 +5,7 @@ import { BUSINESS_CONFIG, buildWhatsAppBookingUrl } from '@/src/config/business'
 import { MEDIA_ASSETS } from '@/src/config/assets';
 import { SPA_SERVICES } from '@/src/config/services';
 import { PageSeo } from '@/src/components/seo/PageSeo';
+import { FaqSection } from '@/src/components/faq/FaqSection';
 import { PageTransition } from '@/src/components/ui/MotionReveal';
 import { BubblyWord, HandwrittenWord } from '@/src/components/decor/EditorialDisplayText';
 import { SatinBow } from '@/src/components/decor/BeautyAccessories';
@@ -749,6 +750,8 @@ export function BookingPage() {
           </div>
         </div>
       </section>
+
+      <FaqSection id="booking-faq" sectionNumber="FAQ" />
     </PageTransition>
   );
 }

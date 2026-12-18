@@ -103,6 +103,7 @@ export function ReviewsPage() {
           {/* Left: Leave a Review Form */}
           <div className="lg:col-span-5 lg:sticky lg:top-24 relative">
             <ReviewSubmitForm
+              enableGboard
               onPublished={(_newReview, updatedList) => {
                 setReviews(updatedList);
                 setLoadingReviews(false);

@@ -1,25 +1,38 @@
-import { useId, useMemo, useState, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, Loader2, Star } from 'lucide-react';
+import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { AlertCircle, CheckCircle2, Keyboard, Loader2, Star } from 'lucide-react';
 import { SPA_SERVICES } from '@/src/config/services';
 import { CuteDaisyFlower } from '@/src/components/decor/CuteDoodles';
 import { REVIEW_BOUNDS, submitClientReview, type ClientReview } from '@/src/utils/reviewsStore';
+import {
+  deleteLastGrapheme,
+  GboardReviewKeyboard,
+} from '@/src/components/reviews/GboardReviewKeyboard';
 
 interface ReviewSubmitFormProps {
   onPublished: (review: ClientReview, updatedList: ClientReview[]) => void;
   title?: string;
   subtitle?: string;
+  enableGboard?: boolean;
 }
 
 export function ReviewSubmitForm({
   onPublished,
   title = 'Leave a Review',
   subtitle = 'Share Your Experience',
+  enableGboard = false,
 }: ReviewSubmitFormProps) {
   const baseId = useId();
   const [clientName, setClientName] = useState('');
   const [serviceVisited, setServiceVisited] = useState('');
   const [rating, setRating] = useState<number>(5);
   const [quote, setQuote] = useState('');
+
+  const [activeField, setActiveField] = useState<'name' | 'quote'>('quote');
+  const [showKeyboard, setShowKeyboard] = useState(enableGboard);
+  const [suppressPhoneOsKeyboard, setSuppressPhoneOsKeyboard] = useState(false);
+
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const quoteInputRef = useRef<HTMLTextAreaElement>(null);
 
   const [formErrors, setFormErrors] = useState<{
     clientName?: string;
@@ -39,6 +52,74 @@ export function ReviewSubmitForm({
     }
     return Array.from(groups.entries());
   }, []);
+
+  const handleInsertText = (snippet: string) => {
+    if (activeField === 'name') {
+      const el = nameInputRef.current;
+      const start = el?.selectionStart ?? clientName.length;
+      const end = el?.selectionEnd ?? clientName.length;
+      const next = (clientName.slice(0, start) + snippet + clientName.slice(end)).slice(
+        0,
+        REVIEW_BOUNDS.clientNameMax
+      );
+      setClientName(next);
+      window.requestAnimationFrame(() => {
+        if (el) {
+          const pos = Math.min(start + snippet.length, next.length);
+          el.setSelectionRange(pos, pos);
+        }
+      });
+      return;
+    }
+
+    const el = quoteInputRef.current;
+    const start = el?.selectionStart ?? quote.length;
+    const end = el?.selectionEnd ?? quote.length;
+    const next = (quote.slice(0, start) + snippet + quote.slice(end)).slice(
+      0,
+      REVIEW_BOUNDS.quoteMax
+    );
+    setQuote(next);
+    window.requestAnimationFrame(() => {
+      if (el) {
+        const pos = Math.min(start + snippet.length, next.length);
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
+  const handleBackspace = () => {
+    if (activeField === 'name') {
+      const el = nameInputRef.current;
+      const start = el?.selectionStart ?? clientName.length;
+      const end = el?.selectionEnd ?? clientName.length;
+      if (start !== end) {
+        setClientName(clientName.slice(0, start) + clientName.slice(end));
+        return;
+      }
+      const before = deleteLastGrapheme(clientName.slice(0, start));
+      const next = before + clientName.slice(end);
+      setClientName(next);
+      window.requestAnimationFrame(() => {
+        if (el) el.setSelectionRange(before.length, before.length);
+      });
+      return;
+    }
+
+    const el = quoteInputRef.current;
+    const start = el?.selectionStart ?? quote.length;
+    const end = el?.selectionEnd ?? quote.length;
+    if (start !== end) {
+      setQuote(quote.slice(0, start) + quote.slice(end));
+      return;
+    }
+    const before = deleteLastGrapheme(quote.slice(0, start));
+    const next = before + quote.slice(end);
+    setQuote(next);
+    window.requestAnimationFrame(() => {
+      if (el) el.setSelectionRange(before.length, before.length);
+    });
+  };
 
   const validate = (): boolean => {
     const next: { clientName?: string; serviceVisited?: string; quote?: string } = {};
@@ -100,7 +181,7 @@ export function ReviewSubmitForm({
     <form
       onSubmit={handleSubmit}
       noValidate
-      className="bg-[#3d1047] border-2 border-[#f5bccb] p-7 sm:p-8 space-y-5 shadow-[0_18px_40px_rgba(61,16,71,0.22)] text-white"
+      className="bg-[#3d1047] border-2 border-[#f5bccb] p-6 sm:p-8 space-y-5 shadow-[0_18px_40px_rgba(61,16,71,0.22)] text-white"
     >
       <div className="flex items-center justify-between border-b border-[#f5bccb]/30 pb-4">
         <div>
@@ -132,10 +213,13 @@ export function ReviewSubmitForm({
           Your Name *
         </label>
         <input
+          ref={nameInputRef}
           id={`${baseId}-name`}
           type="text"
           required
+          inputMode={enableGboard && showKeyboard && suppressPhoneOsKeyboard ? 'none' : 'text'}
           value={clientName}
+          onFocus={() => setActiveField('name')}
           onChange={(e) => setClientName(e.target.value)}
           placeholder="e.g. Faith M."
           className="w-full bg-white border border-[#f5bccb] px-4 py-3 text-sm text-[#3d1047] focus:border-[#f5bccb] focus:outline-none"
@@ -203,23 +287,67 @@ export function ReviewSubmitForm({
         </div>
       </div>
 
-      <div>
-        <label
-          htmlFor={`${baseId}-quote`}
-          className="block text-xs font-medium uppercase tracking-[0.12em] text-[#fcebf0] mb-2"
-        >
-          Your Review / Note *
-        </label>
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label
+            htmlFor={`${baseId}-quote`}
+            className="block text-xs font-medium uppercase tracking-[0.12em] text-[#fcebf0]"
+          >
+            Your Review / Note *
+          </label>
+          {enableGboard && (
+            <div className="flex items-center gap-2">
+              {showKeyboard && (
+                <button
+                  type="button"
+                  onClick={() => setSuppressPhoneOsKeyboard((prev) => !prev)}
+                  className="px-2.5 py-1 rounded-full bg-white/10 border border-[#f5bccb]/40 text-[10px] font-medium text-[#fcebf0] hover:bg-white/20 transition-colors cursor-pointer whitespace-nowrap"
+                  title="Choose whether tapping text boxes on mobile opens your phone's default keyboard"
+                >
+                  {suppressPhoneOsKeyboard ? 'Gboard Only (Mobile)' : 'Use Phone + Gboard'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowKeyboard((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#fcebf0] text-[#3d1047] text-[10px] font-semibold uppercase tracking-[0.12em] hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{showKeyboard ? 'Hide Gboard' : 'Open Gboard'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+
         <textarea
+          ref={quoteInputRef}
           id={`${baseId}-quote`}
           rows={4}
           required
+          inputMode={enableGboard && showKeyboard && suppressPhoneOsKeyboard ? 'none' : 'text'}
           value={quote}
+          onFocus={() => setActiveField('quote')}
           onChange={(e) => setQuote(e.target.value)}
-          placeholder="Tell future guests how your treatment felt..."
+          placeholder={
+            enableGboard
+              ? 'Tell future guests how your treatment felt — add emojis with Gboard below...'
+              : 'Tell future guests how your treatment felt...'
+          }
           className="w-full bg-white border border-[#f5bccb] px-4 py-3 text-sm text-[#3d1047] focus:border-[#f5bccb] focus:outline-none"
         />
         {formErrors.quote && <p className="text-xs text-[#f5bccb] mt-1">{formErrors.quote}</p>}
+
+        {enableGboard && showKeyboard && (
+          <div className="pt-1">
+            <GboardReviewKeyboard
+              activeText={activeField === 'name' ? clientName : quote}
+              activeFieldLabel={activeField === 'name' ? 'Your Name' : 'Your Review / Note'}
+              onInsertText={handleInsertText}
+              onBackspace={handleBackspace}
+              onClose={() => setShowKeyboard(false)}
+            />
+          </div>
+        )}
       </div>
 
       <button

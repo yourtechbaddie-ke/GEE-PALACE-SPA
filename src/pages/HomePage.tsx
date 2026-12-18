@@ -5,6 +5,7 @@ import { ArrowRight, ArrowUpRight, Calendar, Sparkles, Star } from 'lucide-react
 import { BUSINESS_CONFIG } from '@/src/config/business';
 import { MEDIA_ASSETS, VIDEO_ASSETS } from '@/src/config/assets';
 import { SPA_SERVICES } from '@/src/config/services';
+import { FaqSection } from '@/src/components/faq/FaqSection';
 import { ReviewSubmitForm } from '@/src/components/reviews/ReviewSubmitForm';
 import {
   loadMergedReviews,
@@ -801,6 +802,11 @@ export function HomePage() {
           )}
         </div>
       </section>
+
+      {/* =================================================================
+          SECTION 6B: FREQUENTLY ASKED QUESTIONS (Treatments, Policies & Hours)
+          ================================================================= */}
+      <FaqSection id="faq" sectionNumber="06" />
 
       {/* =================================================================
           SECTION 7: BOOKING INVITATION (Eggplant + Azalea Luxury Backdrop & Lighter Highlight Card)
