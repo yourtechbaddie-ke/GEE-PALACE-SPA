@@ -1,0 +1,46 @@
+{
+  "entities": {
+    "ClientReview": {
+      "title": "ClientReview",
+      "description": "A public guest testimonial submitted for a service at GEE PALACE SPA.",
+      "type": "object",
+      "properties": {
+        "clientName": {
+          "type": "string",
+          "description": "Display name of the guest who submitted the review.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "serviceVisited": {
+          "type": "string",
+          "description": "Name of the service received by the guest.",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Star rating from 1 to 5.",
+          "enum": [1, 2, 3, 4, 5]
+        },
+        "quote": {
+          "type": "string",
+          "description": "Guest review message or note.",
+          "minLength": 2,
+          "maxLength": 800
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned timestamp when the review was published."
+        }
+      },
+      "required": ["clientName", "serviceVisited", "rating", "quote", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ClientReview" },
+      "description": "Public collection of client reviews displayed on the Homepage and Reviews page."
+    }
+  }
+}

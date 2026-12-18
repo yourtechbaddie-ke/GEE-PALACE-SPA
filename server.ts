@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
+import { Resend } from 'resend';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -12,17 +14,36 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '100kb' }));
 
-// Bounded in-memory deduplication to prevent rapid duplicate submissions
-const recentSubmissionIds = new Set<string>();
-function trackSubmission(id: string): boolean {
-  if (!id) return true;
-  if (recentSubmissionIds.has(id)) return false;
-  recentSubmissionIds.add(id);
-  if (recentSubmissionIds.size > 500) {
-    const oldest = recentSubmissionIds.values().next().value;
-    if (oldest) recentSubmissionIds.delete(oldest);
+// Bounded in-memory deduplication & concurrency locks for booking submissions
+const inFlightSubmissionIds = new Set<string>();
+const completedSubmissionIds = new Set<string>();
+const recentBookingFingerprints = new Map<string, number>();
+
+function recordCompletedSubmission(submissionId: string, fingerprint: string): void {
+  if (submissionId) {
+    completedSubmissionIds.add(submissionId);
+    if (completedSubmissionIds.size > 500) {
+      const oldest = completedSubmissionIds.values().next().value;
+      if (oldest) completedSubmissionIds.delete(oldest);
+    }
   }
-  return true;
+  const now = Date.now();
+  recentBookingFingerprints.set(fingerprint, now);
+  if (recentBookingFingerprints.size > 500) {
+    for (const [key, ts] of recentBookingFingerprints.entries()) {
+      if (now - ts > 60_000) recentBookingFingerprints.delete(key);
+    }
+  }
+}
+
+function isDuplicateFingerprint(fingerprint: string): boolean {
+  const prevTs = recentBookingFingerprints.get(fingerprint);
+  if (!prevTs) return false;
+  if (Date.now() - prevTs <= 60_000) {
+    return true;
+  }
+  recentBookingFingerprints.delete(fingerprint);
+  return false;
 }
 
 function escapeHtml(value: string): string {
@@ -39,44 +60,78 @@ function isValidEmail(email: string): boolean {
 }
 
 function isValidPhone(phone: string): boolean {
-  const digits = phone.replace(/[^\d]/g, '');
+  const trimmed = phone.trim();
+  if (!/^[+\d\s().-]+$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/[^\d]/g, '');
   return digits.length >= 7 && digits.length <= 15;
+}
+
+function isValidCalendarIsoDate(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const parsed = new Date(Date.UTC(y, m - 1, d));
+  return (
+    parsed.getUTCFullYear() === y &&
+    parsed.getUTCMonth() === m - 1 &&
+    parsed.getUTCDate() === d
+  );
+}
+
+function isMondayIsoDate(dateStr: string): boolean {
+  if (!isValidCalendarIsoDate(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 1;
+}
+
+function getTodayKenyaIso(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Nairobi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function generateBookingReference(): string {
+  const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+  const dateTag = getTodayKenyaIso().replace(/-/g, '').slice(2);
+  return `GP-${dateTag}-${suffix}`;
 }
 
 async function sendResendEmail(params: {
   to: string;
   subject: string;
   html: string;
+  text?: string;
   replyTo?: string;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const from = process.env.EMAIL_FROM?.trim();
 
   if (!apiKey || !from) {
-    return { ok: false, error: 'Missing RESEND_API_KEY or EMAIL_FROM.' };
+    return { ok: false, error: 'Missing server email configuration.' };
   }
 
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+  try {
+    const resend = new Resend(apiKey);
+    const { data, error } = await resend.emails.send({
       from,
       to: [params.to],
       subject: params.subject,
       html: params.html,
-      ...(params.replyTo ? { reply_to: params.replyTo } : {}),
-    }),
-  });
+      ...(params.text ? { text: params.text } : {}),
+      ...(params.replyTo ? { replyTo: params.replyTo } : {}),
+    });
 
-  if (!response.ok) {
-    const errText = await response.text();
-    return { ok: false, error: `Email provider error (${response.status}): ${errText}` };
+    if (error) {
+      return { ok: false, error: error.message || 'Email provider rejected the request.' };
+    }
+
+    return { ok: true, id: data?.id };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unexpected email transport failure.';
+    return { ok: false, error: msg };
   }
-
-  return { ok: true };
 }
 
 app.post('/api/bookings', async (req: Request, res: Response) => {
@@ -91,14 +146,14 @@ app.post('/api/bookings', async (req: Request, res: Response) => {
   const submissionId = String(body.submissionId ?? '').trim();
 
   if (fullName.length < 2 || fullName.length > 120) {
-    res.status(400).json({ error: 'Please provide a valid full name.' });
+    res.status(400).json({ error: 'Please provide a valid full name (at least 2 characters).' });
     return;
   }
   if (!isValidPhone(phone)) {
-    res.status(400).json({ error: 'Please provide a valid phone or WhatsApp number.' });
+    res.status(400).json({ error: 'Please provide a valid phone or WhatsApp number (7 to 15 digits).' });
     return;
   }
-  if (!isValidEmail(email)) {
+  if (!isValidEmail(email) || email.length > 254) {
     res.status(400).json({ error: 'Please provide a valid email address.' });
     return;
   }
@@ -106,21 +161,37 @@ app.post('/api/bookings', async (req: Request, res: Response) => {
     res.status(400).json({ error: 'Please select a service.' });
     return;
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(preferredDate)) {
-    res.status(400).json({ error: 'Please provide a valid preferred date.' });
+  if (!isValidCalendarIsoDate(preferredDate)) {
+    res.status(400).json({ error: 'Please provide a valid preferred appointment date (YYYY-MM-DD).' });
     return;
   }
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = getTodayKenyaIso();
   if (preferredDate < todayIso) {
     res.status(400).json({ error: 'Preferred appointment date cannot be in the past.' });
+    return;
+  }
+  if (isMondayIsoDate(preferredDate)) {
+    res.status(400).json({ error: 'GEE PALACE SPA is closed on Mondays. Please choose a date from Tuesday to Sunday.' });
     return;
   }
   if (!preferredTime || preferredTime.length > 40) {
     res.status(400).json({ error: 'Please select a preferred appointment time.' });
     return;
   }
-  if (!trackSubmission(submissionId)) {
-    res.status(409).json({ error: 'Duplicate submission detected. Please wait or adjust your booking details.' });
+  if (notes.length > 1500) {
+    res.status(400).json({ error: 'Additional notes must be 1500 characters or fewer.' });
+    return;
+  }
+
+  const fingerprint = `${email.toLowerCase()}|${phone.replace(/[^\d]/g, '')}|${selectedService}|${preferredDate}|${preferredTime}`;
+  if (
+    (submissionId && (inFlightSubmissionIds.has(submissionId) || completedSubmissionIds.has(submissionId))) ||
+    inFlightSubmissionIds.has(fingerprint) ||
+    isDuplicateFingerprint(fingerprint)
+  ) {
+    res.status(409).json({
+      error: 'This booking request is already being processed or was just submitted. Please wait or adjust a detail.',
+    });
     return;
   }
 
@@ -128,75 +199,128 @@ app.post('/api/bookings', async (req: Request, res: Response) => {
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const fromEmail = process.env.EMAIL_FROM?.trim();
 
-  if (!resendKey || !fromEmail) {
-    res.status(200).json({
+  if (!resendKey || !fromEmail || !isValidEmail(notifyEmail)) {
+    res.status(503).json({
       emailSent: false,
       customerConfirmationSent: false,
       configurationRequired: true,
-      message:
-        'Appointment request validated. Live email notifications to gizzelzilpa37@gmail.com are awaiting server mail configuration (RESEND_API_KEY, EMAIL_FROM). Please send your prepared request via WhatsApp below.',
+      error:
+        'Automatic email booking notifications are currently unavailable because server email settings are not configured. Please use the WhatsApp button below to send your booking details directly.',
     });
     return;
   }
 
+  if (submissionId) inFlightSubmissionIds.add(submissionId);
+  inFlightSubmissionIds.add(fingerprint);
+
+  const bookingRef = generateBookingReference();
+
   try {
     const businessHtml = `
-      <div style="font-family: Georgia, serif; color: #34102d; max-width: 600px;">
-        <h2 style="color: #c80d62;">GEE PALACE SPA — New Appointment Request</h2>
-        <p><strong>Customer name:</strong> ${escapeHtml(fullName)}</p>
-        <p><strong>Phone number:</strong> ${escapeHtml(phone)}</p>
+      <div style="font-family: Georgia, serif; color: #34102d; max-width: 600px; border: 1px solid #f5bccb; padding: 24px;">
+        <p style="display: inline-block; background: #fcebf0; color: #c80d62; font-family: sans-serif; font-size: 12px; font-weight: bold; letter-spacing: 1px; padding: 6px 12px; margin: 0 0 12px 0;">
+          STATUS: PENDING CONFIRMATION
+        </p>
+        <h2 style="color: #c80d62; margin-top: 0;">GEE PALACE SPA — New Appointment Request</h2>
+        <p style="font-size: 14px;"><strong>Booking Reference:</strong> ${escapeHtml(bookingRef)}</p>
+        <p><strong>Customer Name:</strong> ${escapeHtml(fullName)}</p>
+        <p><strong>Phone / WhatsApp:</strong> ${escapeHtml(phone)}</p>
         <p><strong>Email:</strong> ${escapeHtml(email)}</p>
-        <p><strong>Selected service:</strong> ${escapeHtml(selectedService)}</p>
-        <p><strong>Preferred date:</strong> ${escapeHtml(preferredDate)}</p>
-        <p><strong>Preferred time:</strong> ${escapeHtml(preferredTime)}</p>
-        <p><strong>Additional requests:</strong> ${escapeHtml(notes || 'None')}</p>
+        <p><strong>Selected Service:</strong> ${escapeHtml(selectedService)}</p>
+        <p><strong>Preferred Date:</strong> ${escapeHtml(preferredDate)}</p>
+        <p><strong>Preferred Time:</strong> ${escapeHtml(preferredTime)}</p>
+        <p><strong>Additional Notes:</strong> ${escapeHtml(notes || 'None')}</p>
         <hr style="border: 0; border-top: 1px solid #f5bccb; margin: 20px 0;" />
-        <p style="font-size: 12px; color: #683b5c;">This request has not yet been confirmed with the customer.</p>
+        <p style="font-size: 12px; color: #683b5c;">
+          This appointment request is <strong>PENDING CONFIRMATION</strong> and has not yet been confirmed with the customer.
+        </p>
       </div>
     `;
 
+    const businessText = [
+      'GEE PALACE SPA — NEW APPOINTMENT REQUEST',
+      'STATUS: PENDING CONFIRMATION',
+      `Booking Reference: ${bookingRef}`,
+      '',
+      `Customer Name: ${fullName}`,
+      `Phone / WhatsApp: ${phone}`,
+      `Email: ${email}`,
+      `Selected Service: ${selectedService}`,
+      `Preferred Date: ${preferredDate}`,
+      `Preferred Time: ${preferredTime}`,
+      `Additional Notes: ${notes || 'None'}`,
+      '',
+      'Note: This booking is PENDING CONFIRMATION and has not yet been confirmed with the customer.',
+    ].join('\n');
+
     const businessResult = await sendResendEmail({
       to: notifyEmail,
-      subject: `GEE PALACE SPA — Appointment Request (${fullName})`,
+      subject: `[PENDING CONFIRMATION] GEE PALACE SPA — Booking Request (${bookingRef} · ${fullName})`,
       html: businessHtml,
+      text: businessText,
       replyTo: email,
     });
 
     if (!businessResult.ok) {
+      console.error('Booking business email dispatch failed:', businessResult.error);
       res.status(502).json({
-        error: 'We could not deliver the notification email right now. You can still send your request directly via WhatsApp.',
+        emailSent: false,
+        customerConfirmationSent: false,
+        configurationRequired: false,
+        error:
+          'We could not deliver the email notification to GEE PALACE SPA right now. Your details are still in the form—please retry or send your booking details on WhatsApp.',
       });
       return;
     }
 
     const customerHtml = `
-      <div style="font-family: Georgia, serif; color: #34102d; max-width: 600px;">
-        <h2 style="color: #c80d62;">GEE PALACE SPA — Request Received</h2>
+      <div style="font-family: Georgia, serif; color: #34102d; max-width: 600px; border: 1px solid #f5bccb; padding: 24px;">
+        <p style="display: inline-block; background: #fcebf0; color: #c80d62; font-family: sans-serif; font-size: 12px; font-weight: bold; letter-spacing: 1px; padding: 6px 12px; margin: 0 0 12px 0;">
+          PENDING CONFIRMATION
+        </p>
+        <h2 style="color: #c80d62; margin-top: 0;">GEE PALACE SPA — Request Received</h2>
         <p>Dear ${escapeHtml(fullName)},</p>
         <p>Thank you for submitting an appointment request to <strong>GEE PALACE SPA</strong>.</p>
-        <p><strong>Important:</strong> Your appointment is <em>not yet confirmed</em> until our team verifies availability and follows up with you.</p>
-        <p><strong>Requested Service:</strong> ${escapeHtml(selectedService)}<br/>
-        <strong>Preferred Date &amp; Time:</strong> ${escapeHtml(preferredDate)} at ${escapeHtml(preferredTime)}</p>
+        <p><strong>Important:</strong> Your booking is currently <em>PENDING CONFIRMATION</em> and is not confirmed until our team verifies availability and contacts you directly.</p>
+        <p>
+          <strong>Booking Reference:</strong> ${escapeHtml(bookingRef)}<br/>
+          <strong>Requested Service:</strong> ${escapeHtml(selectedService)}<br/>
+          <strong>Preferred Date &amp; Time:</strong> ${escapeHtml(preferredDate)} at ${escapeHtml(preferredTime)}
+        </p>
       </div>
     `;
 
     const customerResult = await sendResendEmail({
       to: email,
-      subject: 'GEE PALACE SPA — Your Appointment Request Was Received',
+      subject: `GEE PALACE SPA — Request Received (${bookingRef} · Pending Confirmation)`,
       html: customerHtml,
     });
 
+    recordCompletedSubmission(submissionId, fingerprint);
+
     res.status(200).json({
+      bookingRef,
+      status: 'PENDING_CONFIRMATION',
       emailSent: true,
       customerConfirmationSent: customerResult.ok,
       configurationRequired: false,
       message: customerResult.ok
-        ? 'Notification email sent to GEE PALACE SPA and a request receipt was emailed to you.'
-        : 'Notification email sent to GEE PALACE SPA.',
+        ? `Your booking request (${bookingRef}) has been received and is awaiting confirmation. A request receipt was also sent to your email.`
+        : `Your booking request (${bookingRef}) has been received and sent to GEE PALACE SPA, and is awaiting confirmation.`,
     });
   } catch (err) {
-    console.error('Booking email dispatch error:', err);
-    res.status(502).json({ error: 'Unable to send booking notification email at this moment.' });
+    const msg = err instanceof Error ? err.message : 'Unknown booking email failure';
+    console.error('Booking email dispatch error:', msg);
+    res.status(502).json({
+      emailSent: false,
+      customerConfirmationSent: false,
+      configurationRequired: false,
+      error:
+        'Unable to send booking notification email right now. Your details are preserved—please retry or use WhatsApp.',
+    });
+  } finally {
+    if (submissionId) inFlightSubmissionIds.delete(submissionId);
+    inFlightSubmissionIds.delete(fingerprint);
   }
 });
 
@@ -224,12 +348,12 @@ app.post('/api/contact', async (req: Request, res: Response) => {
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const fromEmail = process.env.EMAIL_FROM?.trim();
 
-  if (!resendKey || !fromEmail) {
-    res.status(200).json({
+  if (!resendKey || !fromEmail || !isValidEmail(notifyEmail)) {
+    res.status(503).json({
       emailSent: false,
       configurationRequired: true,
-      message:
-        'Your inquiry has been validated. Server email delivery to gizzelzilpa37@gmail.com awaits RESEND_API_KEY and EMAIL_FROM configuration—please reach us via WhatsApp in the meantime.',
+      error:
+        'Server email delivery is not configured yet. Please reach GEE PALACE SPA via WhatsApp or phone in the meantime.',
     });
     return;
   }
@@ -251,6 +375,7 @@ app.post('/api/contact', async (req: Request, res: Response) => {
     });
 
     if (!result.ok) {
+      console.error('Contact email dispatch failed:', result.error);
       res.status(502).json({ error: 'Failed to deliver inquiry email. Please contact us via WhatsApp.' });
       return;
     }
@@ -261,7 +386,8 @@ app.post('/api/contact', async (req: Request, res: Response) => {
       message: 'Thank you — your message has been delivered to GEE PALACE SPA.',
     });
   } catch (err) {
-    console.error('Contact email dispatch error:', err);
+    const msg = err instanceof Error ? err.message : 'Unknown contact email error';
+    console.error('Contact email dispatch error:', msg);
     res.status(502).json({ error: 'Unable to process contact inquiry right now.' });
   }
 });
@@ -323,8 +449,8 @@ app.post('/api/reviews', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Please choose a rating between 1 and 5 stars.' });
     return;
   }
-  if (quote.length < 10 || quote.length > 800) {
-    res.status(400).json({ error: 'Please share a review between 10 and 800 characters.' });
+  if (quote.length < 2 || quote.length > 800) {
+    res.status(400).json({ error: 'Please share a review note between 2 and 800 characters.' });
     return;
   }
 

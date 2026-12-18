@@ -1,0 +1,70 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'muhatiaregina68@gmail.com';
+    }
+
+    function isValidClientReview(data) {
+      return data.keys().hasAll(['clientName', 'serviceVisited', 'rating', 'quote', 'createdAt'])
+        && data.keys().hasOnly(['clientName', 'serviceVisited', 'rating', 'quote', 'createdAt'])
+        && data.clientName is string
+        && data.clientName.size() >= 2
+        && data.clientName.size() <= 80
+        && data.serviceVisited is string
+        && data.serviceVisited.size() >= 2
+        && data.serviceVisited.size() <= 160
+        && data.rating is int
+        && data.rating >= 1
+        && data.rating <= 5
+        && data.quote is string
+        && data.quote.size() >= 2
+        && data.quote.size() <= 800
+        && data.createdAt is timestamp;
+    }
+
+    match /reviews/{reviewId} {
+      // Reviews contain no PII; website visitors can read published guest testimonials.
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+
+      // Any spa guest can publish a valid review with server-enforced timestamp & strict schema.
+      allow create: if isValidId(reviewId)
+        && isValidClientReview(incoming())
+        && incoming().createdAt == request.time;
+
+      // Only the verified business owner can moderate, edit, or remove reviews.
+      allow update: if isValidId(reviewId)
+        && isAdmin()
+        && isValidClientReview(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['clientName', 'serviceVisited', 'rating', 'quote']);
+
+      allow delete: if isValidId(reviewId) && isAdmin();
+    }
+  }
+}

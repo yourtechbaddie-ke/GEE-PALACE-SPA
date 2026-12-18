@@ -100,6 +100,16 @@ export function Footer() {
                 <span className="text-white font-medium">Location: </span>
                 <span>{BUSINESS_CONFIG.location.streetAddress}</span>
               </p>
+              <div className="pt-1">
+                <span className="text-white font-medium block mb-0.5">Opening Hours:</span>
+                <ul className="space-y-0.5 text-xs text-[#efe4fa]">
+                  {BUSINESS_CONFIG.openingHours.map((row) => (
+                    <li key={row.days}>
+                      <span className="text-[#f5bccb] font-medium">{row.days}:</span> {row.hours}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
 
             <div className="pt-2 flex flex-wrap gap-x-4 gap-y-2 text-xs text-[#f5bccb]">

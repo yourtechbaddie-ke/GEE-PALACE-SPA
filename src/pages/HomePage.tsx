@@ -5,7 +5,13 @@ import { ArrowRight, ArrowUpRight, Calendar, Sparkles, Star } from 'lucide-react
 import { BUSINESS_CONFIG } from '@/src/config/business';
 import { MEDIA_ASSETS, VIDEO_ASSETS } from '@/src/config/assets';
 import { SPA_SERVICES } from '@/src/config/services';
-import type { ClientReview } from '@/src/pages/ReviewsPage';
+import { ReviewSubmitForm } from '@/src/components/reviews/ReviewSubmitForm';
+import {
+  loadMergedReviews,
+  REVIEWS_UPDATED_EVENT,
+  subscribeToReviews,
+  type ClientReview,
+} from '@/src/utils/reviewsStore';
 import { PageSeo } from '@/src/components/seo/PageSeo';
 import { PageTransition, RevealSection } from '@/src/components/ui/MotionReveal';
 import { PerfumeBubbleField, PerfumeFlaconIllustration } from '@/src/components/decor/PerfumeElements';
@@ -24,8 +30,6 @@ import {
   WavyUnderlineDoodle,
 } from '@/src/components/decor/CuteDoodles';
 import { ScrapbookFrame } from '@/src/components/decor/ScrapbookFrame';
-
-const REVIEWS_STORAGE_KEY = 'gee_palace_spa_reviews_v1';
 
 const WHY_CHOOSE_PILLARS = [
   {
@@ -54,6 +58,7 @@ const WHY_CHOOSE_PILLARS = [
 export function HomePage() {
   const featuredServices = SPA_SERVICES.filter((s) => s.featuredOnHome).slice(0, 3);
   const [recentReviews, setRecentReviews] = useState<ClientReview[]>([]);
+  const [showHomeReviewForm, setShowHomeReviewForm] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
   const [pageHeight, setPageHeight] = useState(4200);
 
@@ -73,35 +78,32 @@ export function HomePage() {
 
   useEffect(() => {
     let cancelled = false;
-    async function loadReviews() {
-      try {
-        const res = await fetch('/api/reviews');
-        if (res.ok) {
-          const data = await res.json();
-          if (!cancelled && Array.isArray(data.reviews)) {
-            setRecentReviews(data.reviews.slice(0, 3));
-            return;
-          }
-        }
-      } catch {
-        // Fallback to cached browser reviews if offline
-      }
-
+    async function init() {
+      const merged = await loadMergedReviews();
       if (!cancelled) {
-        try {
-          const cached = localStorage.getItem(REVIEWS_STORAGE_KEY);
-          if (cached) {
-            const parsed = JSON.parse(cached);
-            if (Array.isArray(parsed)) setRecentReviews(parsed.slice(0, 3));
-          }
-        } catch {
-          // ignore
-        }
+        setRecentReviews(merged.slice(0, 6));
       }
     }
-    loadReviews();
+    init();
+
+    const unsubscribe = subscribeToReviews((updated) => {
+      if (!cancelled) {
+        setRecentReviews(updated.slice(0, 6));
+      }
+    });
+
+    const handleSync = (event: Event) => {
+      const custom = event as CustomEvent<ClientReview[]>;
+      if (Array.isArray(custom.detail)) {
+        setRecentReviews(custom.detail.slice(0, 6));
+      }
+    };
+    window.addEventListener(REVIEWS_UPDATED_EVENT, handleSync);
+
     return () => {
       cancelled = true;
+      unsubscribe();
+      window.removeEventListener(REVIEWS_UPDATED_EVENT, handleSync);
     };
   }, []);
 
@@ -701,8 +703,8 @@ export function HomePage() {
           SECTION 6: LIVE CLIENT REVIEWS (Lighter Highlight Surface + Eggplant Feature Banner)
           ================================================================= */}
       <section className="bg-[#f8f4fc] py-16 sm:py-24">
-        <div className="max-w-7xl mx-auto px-6 sm:px-8">
-          <RevealSection className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
+        <div className="max-w-7xl mx-auto px-6 sm:px-8 space-y-10">
+          <RevealSection className="flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div className="space-y-3 max-w-2xl">
               <div className="flex items-center gap-3 text-xs tracking-[0.2em] uppercase text-[#7f4d87]">
                 <span>05</span>
@@ -714,21 +716,42 @@ export function HomePage() {
                 <HandwrittenWord className="text-5xl sm:text-7xl font-normal">Reviews</HandwrittenWord>
               </h2>
             </div>
-            <Link
-              to="/reviews"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#fcebf0] border border-[#f5bccb] text-xs font-semibold tracking-[0.16em] uppercase text-[#3d1047] hover:bg-[#c80d62] hover:text-white transition-colors self-start md:self-auto"
-            >
-              <span>Read &amp; Leave Reviews</span>
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </Link>
+            <div className="flex flex-wrap items-center gap-3 self-start md:self-auto">
+              <button
+                type="button"
+                onClick={() => setShowHomeReviewForm((prev) => !prev)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#3d1047] border border-[#3d1047] text-xs font-semibold tracking-[0.16em] uppercase text-white hover:bg-[#c80d62] hover:border-[#c80d62] transition-colors cursor-pointer"
+              >
+                <span>{showHomeReviewForm ? 'Close Review Form' : 'Write a Review'}</span>
+              </button>
+              <Link
+                to="/reviews"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#fcebf0] border border-[#f5bccb] text-xs font-semibold tracking-[0.16em] uppercase text-[#3d1047] hover:bg-[#c80d62] hover:text-white transition-colors"
+              >
+                <span>All Reviews</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+            </div>
           </RevealSection>
+
+          {showHomeReviewForm && (
+            <div className="max-w-2xl">
+              <ReviewSubmitForm
+                onPublished={(_newReview, updatedList) => {
+                  setRecentReviews(updatedList.slice(0, 6));
+                }}
+              />
+            </div>
+          )}
 
           {recentReviews.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
               {recentReviews.map((item, idx) => (
-                <RevealSection
+                <motion.article
                   key={item.id}
-                  delay={idx * 0.08}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.38, delay: Math.min(idx * 0.04, 0.16) }}
                   className="bg-white border border-[#f5bccb] p-7 flex flex-col justify-between space-y-6 shadow-xs"
                 >
                   <div className="space-y-3">
@@ -747,9 +770,9 @@ export function HomePage() {
                   </div>
                   <div className="pt-4 border-t border-[#e5cbeb] text-xs text-[#5e2b66] space-y-0.5">
                     <p className="font-semibold text-[#3d1047]">{item.clientName}</p>
-                    <p>{item.serviceVisited}</p>
+                    <p>Service: {item.serviceVisited}</p>
                   </div>
-                </RevealSection>
+                </motion.article>
               ))}
             </div>
           ) : (
@@ -761,16 +784,19 @@ export function HomePage() {
                 </h3>
                 <p className="text-sm text-[#efe4fa] leading-relaxed">
                   Only authentic client reviews submitted by guests appear here. Be the first to share your thoughts
-                  after your treatment — every review publishes directly to our Reviews page.
+                  after your treatment — every review publishes directly to our Reviews section.
                 </p>
               </div>
-              <Link
-                to="/reviews"
-                className="inline-flex items-center gap-2 px-7 py-4 rounded-full bg-[#f5bccb] border border-white text-[#3d1047] text-xs font-semibold tracking-[0.16em] uppercase hover:bg-white transition-colors whitespace-nowrap shrink-0 shadow-[0_12px_24px_rgba(42,9,50,0.3)]"
-              >
-                <span>Leave a Review</span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </Link>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowHomeReviewForm(true)}
+                  className="inline-flex items-center gap-2 px-7 py-4 rounded-full bg-[#f5bccb] border border-white text-[#3d1047] text-xs font-semibold tracking-[0.16em] uppercase hover:bg-white transition-colors whitespace-nowrap cursor-pointer shadow-[0_12px_24px_rgba(42,9,50,0.3)]"
+                >
+                  <span>Leave a Review</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
             </RevealSection>
           )}
         </div>

@@ -7,6 +7,7 @@ import { Footer } from '@/src/components/layout/Footer';
 import { BeautyCursor } from '@/src/components/decor/BeautyCursor';
 import { KawaiiKittyDollsOverlay } from '@/src/components/decor/KittyDollsOverlay';
 import { ScrollProgressRibbon } from '@/src/components/ui/MotionReveal';
+import { ErrorBoundary } from '@/src/components/ui/ErrorBoundary';
 import { HomePage } from '@/src/pages/HomePage';
 import { AboutPage } from '@/src/pages/AboutPage';
 import { ServicesPage } from '@/src/pages/ServicesPage';
@@ -103,10 +104,12 @@ function AppShell() {
 
 export default function App() {
   return (
-    <MotionConfig reducedMotion="user">
-      <BrowserRouter>
-        <AppShell />
-      </BrowserRouter>
-    </MotionConfig>
+    <ErrorBoundary>
+      <MotionConfig reducedMotion="user">
+        <BrowserRouter>
+          <AppShell />
+        </BrowserRouter>
+      </MotionConfig>
+    </ErrorBoundary>
   );
 }

@@ -78,6 +78,16 @@ export function PageSeo({ title, description, path }: PageSeoProps) {
         addressCountry: 'KE',
       };
     }
+    if (BUSINESS_CONFIG.openingHoursConfigured) {
+      schema.openingHoursSpecification = [
+        {
+          '@type': 'OpeningHoursSpecification',
+          dayOfWeek: ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+          opens: '09:00',
+          closes: '22:00',
+        },
+      ];
+    }
 
     script.textContent = JSON.stringify(schema);
   }, [title, description, path]);

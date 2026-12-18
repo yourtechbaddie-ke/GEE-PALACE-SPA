@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Copy, ExternalLink, Info, Loader2, MessageCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Copy, ExternalLink, Info, Loader2, MessageCircle, RotateCcw } from 'lucide-react';
 import { BUSINESS_CONFIG, buildWhatsAppBookingUrl } from '@/src/config/business';
 import { MEDIA_ASSETS } from '@/src/config/assets';
 import { SPA_SERVICES } from '@/src/config/services';
@@ -28,11 +28,11 @@ interface BookingFormData {
 }
 
 interface BookingResponseState {
+  bookingRef: string;
   whatsappMessage: string;
   whatsappUrl: string;
   emailSent: boolean;
   customerConfirmationSent: boolean;
-  configurationRequired: boolean;
   serverNotice: string;
   submitted: BookingFormData;
 }
@@ -47,6 +47,10 @@ const TIME_SLOTS = [
   '03:00 PM',
   '04:00 PM',
   '05:00 PM',
+  '06:00 PM',
+  '07:00 PM',
+  '08:00 PM',
+  '09:00 PM',
 ];
 
 function getTodayIsoDate(): string {
@@ -55,6 +59,23 @@ function getTodayIsoDate(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function isValidCalendarIsoDate(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const parsed = new Date(Date.UTC(y, m - 1, d));
+  return (
+    parsed.getUTCFullYear() === y &&
+    parsed.getUTCMonth() === m - 1 &&
+    parsed.getUTCDate() === d
+  );
+}
+
+function isMondayIsoDate(dateStr: string): boolean {
+  if (!isValidCalendarIsoDate(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 1;
 }
 
 export function BookingPage() {
@@ -98,7 +119,9 @@ export function BookingPage() {
 
   const [errors, setErrors] = useState<Partial<Record<keyof BookingFormData, string>>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [fallbackWhatsappUrl, setFallbackWhatsappUrl] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [lastSubmittedKey, setLastSubmittedKey] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<BookingResponseState | null>(null);
   const [copiedMessage, setCopiedMessage] = useState(false);
@@ -144,8 +167,14 @@ export function BookingPage() {
       nextErrors.fullName = 'Please enter your full name (at least 2 characters).';
     }
 
-    const cleanedDigits = form.phone.replace(/[^\d]/g, '');
-    if (!form.phone.trim() || cleanedDigits.length < 7 || cleanedDigits.length > 15) {
+    const phoneTrimmed = form.phone.trim();
+    const cleanedDigits = phoneTrimmed.replace(/[^\d]/g, '');
+    if (
+      !phoneTrimmed ||
+      !/^[+\d\s().-]+$/.test(phoneTrimmed) ||
+      cleanedDigits.length < 7 ||
+      cleanedDigits.length > 15
+    ) {
       nextErrors.phone = 'Please enter a valid phone or WhatsApp number (7 to 15 digits).';
     }
 
@@ -160,8 +189,12 @@ export function BookingPage() {
 
     if (!form.preferredDate) {
       nextErrors.preferredDate = 'Please select your preferred appointment date.';
+    } else if (!isValidCalendarIsoDate(form.preferredDate)) {
+      nextErrors.preferredDate = 'Please enter a valid calendar date.';
     } else if (form.preferredDate < todayIso) {
       nextErrors.preferredDate = 'Appointment date cannot be in the past.';
+    } else if (isMondayIsoDate(form.preferredDate)) {
+      nextErrors.preferredDate = `${BUSINESS_CONFIG.officialName} is closed on Mondays. Please choose a day from Tuesday to Sunday.`;
     }
 
     if (!form.preferredTime) {
@@ -172,9 +205,11 @@ export function BookingPage() {
     return Object.keys(nextErrors).length === 0;
   };
 
-  const buildFormattedMessage = (data: BookingFormData): string => {
-    return [
+  const buildFormattedMessage = (data: BookingFormData, bookingRef?: string): string => {
+    const lines = [
       `${BUSINESS_CONFIG.officialName} — APPOINTMENT REQUEST`,
+      ...(bookingRef ? [`Booking reference: ${bookingRef}`] : []),
+      'Status: Pending confirmation',
       '',
       `Customer name: ${data.fullName.trim()}`,
       `Phone number: ${data.phone.trim()}`,
@@ -182,26 +217,27 @@ export function BookingPage() {
       `Selected service: ${data.selectedService.trim()}`,
       `Preferred date: ${data.preferredDate}`,
       `Preferred time: ${data.preferredTime}`,
-      `Additional requests: ${data.notes.trim() || 'None'}`,
-    ].join('\n');
+      `Additional notes: ${data.notes.trim() || 'None'}`,
+    ];
+    return lines.join('\n');
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submitBookingRequest = async () => {
+    if (submittingRef.current || isSubmitting) return;
+
     setSubmitError(null);
+    setFallbackWhatsappUrl(null);
 
     if (!validate()) return;
 
     const submissionKey = JSON.stringify(form);
-    if (isSubmitting || lastSubmittedKey === submissionKey) {
-      setSubmitError('This appointment request has already been prepared. Adjust a detail to submit a new request.');
+    if (lastSubmittedKey === submissionKey) {
+      setSubmitError('This appointment request has already been submitted. Adjust a detail to submit a new request.');
       return;
     }
 
+    submittingRef.current = true;
     setIsSubmitting(true);
-
-    const whatsappMessage = buildFormattedMessage(form);
-    const whatsappUrl = buildWhatsAppBookingUrl(whatsappMessage);
 
     try {
       const res = await fetch('/api/bookings', {
@@ -213,29 +249,54 @@ export function BookingPage() {
         }),
       });
 
-      const payload = await res.json();
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = await res.json();
+      } catch {
+        payload = {};
+      }
 
-      if (!res.ok) {
-        setSubmitError(payload.error || 'Could not process your booking request. Please verify your details.');
-        setIsSubmitting(false);
+      if (!res.ok || !payload.emailSent) {
+        const errorText =
+          typeof payload.error === 'string' && payload.error
+            ? payload.error
+            : 'Could not send your booking request email right now. Please try again.';
+        setSubmitError(errorText);
+        if (res.status >= 500) {
+          setFallbackWhatsappUrl(buildWhatsAppBookingUrl(buildFormattedMessage(form)));
+        }
         return;
       }
 
+      const bookingRef = typeof payload.bookingRef === 'string' ? payload.bookingRef : '';
+      const whatsappMessage = buildFormattedMessage(form, bookingRef || undefined);
+      const whatsappUrl = buildWhatsAppBookingUrl(whatsappMessage);
+
       setLastSubmittedKey(submissionKey);
       setConfirmation({
+        bookingRef,
         whatsappMessage,
         whatsappUrl,
-        emailSent: Boolean(payload.emailSent),
+        emailSent: true,
         customerConfirmationSent: Boolean(payload.customerConfirmationSent),
-        configurationRequired: Boolean(payload.configurationRequired),
-        serverNotice: payload.message || '',
+        serverNotice:
+          typeof payload.message === 'string' && payload.message
+            ? payload.message
+            : 'Your booking request has been received and is awaiting confirmation.',
         submitted: { ...form },
       });
     } catch {
-      setSubmitError('Network error while reaching the booking server. Please check your connection and try again.');
+      setSubmitError('Network error while reaching the booking server. Your details are saved—please retry.');
+      setFallbackWhatsappUrl(buildWhatsAppBookingUrl(buildFormattedMessage(form)));
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await submitBookingRequest();
   };
 
   const handleCopyWhatsApp = async () => {
@@ -275,8 +336,9 @@ export function BookingPage() {
             </h1>
             <SwirlSparkleDoodle className="w-32 h-10 opacity-90" color="#FCEBF0" />
             <p className="text-base text-[#fcebf0] leading-relaxed">
-              Complete your preferred ritual details below. Submitting prepares an instant WhatsApp appointment message
-              and sends an email notification when server mail credentials are active.
+              Complete your preferred ritual details below. Submitting sends your booking request to{' '}
+              {BUSINESS_CONFIG.officialName} (pending confirmation) and prepares a WhatsApp message you can send
+              directly.
             </p>
           </div>
         </div>
@@ -293,9 +355,9 @@ export function BookingPage() {
                   <div className="flex items-start gap-3">
                     <CheckCircle2 className="w-7 h-7 text-[#c80d62] shrink-0 mt-0.5" aria-hidden="true" />
                     <div>
-                      <p className="font-script text-3xl text-[#c80d62]">Request Prepared</p>
+                      <p className="font-script text-3xl text-[#c80d62]">Request Received</p>
                       <h2 className="font-editorial text-3xl font-semibold text-[#3d1047]">
-                        Appointment Request Submitted
+                        Awaiting Confirmation
                       </h2>
                     </div>
                   </div>
@@ -304,23 +366,16 @@ export function BookingPage() {
                   <div className="bg-[#fcebf0] border border-[#f5bccb] p-4 flex items-start gap-3 text-sm text-[#3d1047]">
                     <Info className="w-5 h-5 text-[#c80d62] shrink-0 mt-0.5" aria-hidden="true" />
                     <p className="leading-relaxed">
-                      <strong>Please note:</strong> This is an appointment <em>request</em>, not a confirmed booking.
-                      Your time slot is finalized only after {BUSINESS_CONFIG.officialName} reviews availability and
-                      confirms directly with you.
+                      <strong>Your booking request has been received and is awaiting confirmation.</strong> This is an
+                      appointment request, not a confirmed booking. Your time slot is finalized only after{' '}
+                      {BUSINESS_CONFIG.officialName} reviews availability and confirms directly with you.
                     </p>
                   </div>
 
                   {/* Email delivery honest status */}
                   <div className="bg-[#f8f4fc] border border-[#c3abd8] p-4 text-xs sm:text-sm text-[#5e2b66] space-y-1">
-                    <p className="font-medium text-[#3d1047]">Email Notification Status</p>
+                    <p className="font-medium text-[#3d1047]">Notification Status</p>
                     <p>{confirmation.serverNotice}</p>
-                    {confirmation.configurationRequired && (
-                      <p className="text-xs text-[#7f4d87] pt-1">
-                        Site administrator note: configure <code className="bg-[#fcebf0] px-1">RESEND_API_KEY</code> and{' '}
-                        <code className="bg-[#fcebf0] px-1">EMAIL_FROM</code> on the server to enable live email
-                        dispatch to {BUSINESS_CONFIG.email.address}.
-                      </p>
-                    )}
                   </div>
 
                   {/* Submitted Summary */}
@@ -328,6 +383,12 @@ export function BookingPage() {
                     <h3 className="font-editorial text-xl font-semibold text-[#3d1047] pb-2 border-b border-[#fcebf0]">
                       Your Request Summary
                     </h3>
+                    {confirmation.bookingRef && (
+                      <p className="tabular-nums">
+                        <span className="text-[#7f4d87]">Booking reference:</span>{' '}
+                        <strong className="text-[#3d1047]">{confirmation.bookingRef}</strong>
+                      </p>
+                    )}
                     <p>
                       <span className="text-[#7f4d87]">Customer name:</span> {confirmation.submitted.fullName}
                     </p>
@@ -345,7 +406,7 @@ export function BookingPage() {
                       {confirmation.submitted.preferredDate} at {confirmation.submitted.preferredTime}
                     </p>
                     <p>
-                      <span className="text-[#7f4d87]">Additional requests:</span>{' '}
+                      <span className="text-[#7f4d87]">Additional notes:</span>{' '}
                       {confirmation.submitted.notes || 'None'}
                     </p>
                   </div>
@@ -360,7 +421,7 @@ export function BookingPage() {
                         className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-full bg-[#f5bccb] border border-[#c80d62]/30 text-[#3d1047] text-xs font-semibold tracking-[0.15em] uppercase hover:bg-[#c80d62] hover:text-white transition-colors whitespace-nowrap shrink-0"
                       >
                         <MessageCircle className="w-4 h-4" aria-hidden="true" />
-                        <span>Send Request via WhatsApp</span>
+                        <span>Send Booking Details on WhatsApp</span>
                         <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                       </a>
 
@@ -373,6 +434,12 @@ export function BookingPage() {
                         <span>{copiedMessage ? 'Copied Message' : 'Copy WhatsApp Text'}</span>
                       </button>
                     </div>
+
+                    <p className="text-xs text-[#5e2b66] leading-relaxed">
+                      Clicking <strong>Send Booking Details on WhatsApp</strong> opens WhatsApp with your message
+                      pre-filled. Please press <strong>Send</strong> in WhatsApp to deliver your message to{' '}
+                      {BUSINESS_CONFIG.officialName}.
+                    </p>
 
                     <pre className="text-xs bg-white border border-[#e5cbeb] p-4 whitespace-pre-wrap font-body text-[#5e2b66]">
                       {confirmation.whatsappMessage}
@@ -414,10 +481,41 @@ export function BookingPage() {
                   {submitError && (
                     <div
                       role="alert"
-                      className="bg-[#fcebf0] border border-[#c80d62] p-4 flex items-start gap-2.5 text-sm text-[#c80d62]"
+                      className="bg-[#fcebf0] border border-[#c80d62] p-4 space-y-3 text-sm text-[#3d1047]"
                     >
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                      <span>{submitError}</span>
+                      <div className="flex items-start gap-2.5 text-[#c80d62]">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>{submitError}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={submitBookingRequest}
+                          disabled={isSubmitting}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white border border-[#c80d62] text-xs font-semibold uppercase tracking-[0.12em] text-[#c80d62] hover:bg-[#c80d62] hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Retry Submission</span>
+                        </button>
+                        {fallbackWhatsappUrl && (
+                          <a
+                            href={fallbackWhatsappUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f5bccb] border border-[#c80d62]/30 text-xs font-semibold uppercase tracking-[0.12em] text-[#3d1047] hover:bg-[#c80d62] hover:text-white transition-colors"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Send Booking Details on WhatsApp</span>
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                          </a>
+                        )}
+                      </div>
+                      {fallbackWhatsappUrl && (
+                        <p className="text-xs text-[#5e2b66]">
+                          Opening WhatsApp pre-fills your details — you must press <strong>Send</strong> inside WhatsApp
+                          to deliver the message.
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -518,6 +616,9 @@ export function BookingPage() {
                         aria-invalid={Boolean(errors.preferredDate)}
                         className="w-full bg-[#fdf5f8] border border-[#e5cbeb] px-4 py-3 text-sm text-[#3d1047] tabular-nums focus:border-[#c80d62] focus:outline-none"
                       />
+                      <p className="text-[11px] text-[#7f4d87] mt-1">
+                        Open Tuesday – Sunday (9:00 AM – 10:00 PM). Closed Mondays.
+                      </p>
                       {errors.preferredDate && <p className="text-xs text-[#c80d62] mt-1">{errors.preferredDate}</p>}
                     </div>
 
@@ -609,11 +710,12 @@ export function BookingPage() {
                 <ol className="space-y-3 text-sm text-[#efe4fa] leading-relaxed list-decimal list-inside">
                   <li>Choose your preferred ritual, date, and time in the request form.</li>
                   <li>
-                    Your booking directly sends an alert to the spa owner and your appointment is confirmed.
+                    Your booking request sends an email notification to the spa owner while your appointment remains
+                    pending confirmation.
                   </li>
                   <li>
-                    You receive a personalized WhatsApp message sent specifically by{' '}
-                    {BUSINESS_CONFIG.officialName} to confirm availability quickly.
+                    After submitting, click <strong>Send Booking Details on WhatsApp</strong> and press{' '}
+                    <strong>Send</strong> in WhatsApp to deliver your message to {BUSINESS_CONFIG.officialName}.
                   </li>
                 </ol>
               </div>
@@ -632,6 +734,16 @@ export function BookingPage() {
                 <p>
                   <span className="font-semibold text-white">Location:</span> {BUSINESS_CONFIG.location.streetAddress}
                 </p>
+                <div className="pt-1 border-t border-[#f5bccb]/30">
+                  <p className="font-semibold text-white mb-1">Opening Hours</p>
+                  <ul className="space-y-0.5 text-xs text-[#fcebf0]">
+                    {BUSINESS_CONFIG.openingHours.map((row) => (
+                      <li key={row.days}>
+                        <span className="font-semibold text-white">{row.days}:</span> {row.hours}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </div>
             </aside>
           </div>

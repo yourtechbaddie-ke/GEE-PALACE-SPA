@@ -81,11 +81,10 @@ export const BUSINESS_CONFIG: BusinessConfig = {
   },
 
   openingHours: [
-    { days: 'Monday – Friday', hours: 'Hours pending client confirmation' },
-    { days: 'Saturday', hours: 'Hours pending client confirmation' },
-    { days: 'Sunday & Public Holidays', hours: 'Hours pending client confirmation' },
+    { days: 'Monday', hours: 'Closed' },
+    { days: 'Tuesday – Sunday', hours: '9:00 AM – 10:00 PM' },
   ],
-  openingHoursConfigured: false,
+  openingHoursConfigured: true,
 
   socials: [
     {
